@@ -56,14 +56,43 @@ C:["Peserta didik berkomunikasi dan memahami teks bahasa Inggris sederhana tenta
 kka:{C:["Peserta didik memahami konsep dasar koding dan kecerdasan artifisial serta menggunakannya secara etis.","menjelaskan algoritma dan urutan langkah penyelesaian masalah","membuat program sederhana dengan blok visual","menjelaskan peran dan contoh kecerdasan artifisial","menggunakan teknologi digital dan AI secara aman dan bertanggung jawab"]}});
 const ROLES=[["admin","Admin"],...R.map((r,i)=>["k"+(i+1),"Guru Kelas "+r]),["pai","Guru PAI"],["pjok","Guru PJOK"]];
 const uid=()=>Math.random().toString(36).slice(2,9);
-function seed(){const g=[],u=[{id:uid(),u:"admin",p:"admin123",r:"admin",n:"Administrator"}];
+function seed(){let _n=0;const uid=()=>"s"+(_n++);const g=[],u=[{id:uid(),u:"admin",p:"admin123",r:"admin",n:"Administrator"}];
  ROLES.slice(1).forEach(x=>{g.push({id:uid(),n:x[1],nip:"",tugas:x[0]});u.push({id:uid(),u:"guru"+x[0].replace(/^k/,""),p:"guru123",r:x[0],n:x[1]})});
  u.forEach(x=>{if(x.r==="pai")x.u="gurupai";if(x.r==="pjok")x.u="gurupjok"});
  return{cfg:{sek:"SD Negeri Contoh",npsn:"",alamat:"",kec:"",kab:"",prov:"",kep:"",nip:"",ta:"2026/2027",sem:1},users:u,guru:g,kelas:R.map((r,i)=>({id:""+(i+1),rombel:"Kelas "+r,wali:g[i].id})),siswa:[],mapel:MP0.map(m=>({id:m[0],n:m[1],kkm:75})),tp:{},nilai:{},wali:{}}}
 let DB;try{DB=JSON.parse(localStorage.getItem(K))}catch(e){}DB=DB||seed();DB.mapel=MP0.map(m=>{const o=(DB.mapel||[]).find(x=>x.id===m[0]);return{id:m[0],n:!o||["Pendidikan Agama Islam","Pendidikan Agama dan Budi Pekerti","PJOK","Basa Sunda (Mulok Pilihan 1)"].includes(o.n)?m[1]:o.n,kkm:o?.kkm||75}});fix();
 let me=null,S={v:"dash",k:1,m:"pai",sid:null};try{me=JSON.parse(sessionStorage.getItem("me"))}catch(e){}
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const save=()=>{try{localStorage.setItem(K,JSON.stringify(DB))}catch(e){toast("Gagal menyimpan")}};
+/* ===== Sinkronisasi server (Supabase REST) ===== */
+const CLOUD={url:"",key:"",code:""}; /* URL & anon key boleh diisi di sini; KODE AKSES sebaiknya diketik per perangkat (jangan ditulis di file publik) */
+let CFG={...CLOUD,...(()=>{try{return JSON.parse(localStorage.getItem("er_cloud"))||{}}catch(e){return{}}})()};
+let store={},last={},lw={},lastTs="1970-01-01T00:00:00Z",ready=false,online=false,needRender=false,polling=false,flushing=false,again=false,first=true;
+let ob=(()=>{try{return JSON.parse(localStorage.getItem("er_ob"))||{}}catch(e){return{}}})();
+const cloudOn=()=>!!(CFG.url&&CFG.key&&CFG.code),sb=(p,o={})=>fetch(CFG.url.replace(/\/+$/,"")+"/rest/v1/"+p,{...o,headers:{apikey:CFG.key,Authorization:"Bearer "+CFG.key,"x-client-info":CFG.code,"Content-Type":"application/json",...(o.headers||{})}});
+const syncTxt=()=>cloudOn()?(online?(Object.keys(ob).length?"🟠 Menyimpan…":"🟢 Tersinkron"):"🔴 Luring (data aman di perangkat, dikirim saat tersambung)"):"⚪ Mode lokal";
+function status(){const e=document.getElementById("sync");if(e)e.textContent=syncTxt()}
+const enc=x=>String(x).replace(/[^A-Za-z0-9_.-]/g,c=>"~"+c.charCodeAt(0).toString(16)+"~"),dec=x=>x.replace(/~([0-9a-f]+)~/g,(m,h)=>String.fromCharCode(parseInt(h,16))),MAPK=["nilai","flag","ujian","eks","wali","atp","tp","kok","tm"];
+function toDocs(db){const o={};for(const k in db){const v=db[k];if(k==="siswa"){for(let i=1;i<=6;i++)o["siswa__k"+i]={v:v.filter(x=>x.k==i)}}else if(k==="cfg"){const{logo,...c}=v;o.m__cfg={v:c};if(logo)o.m__logo={v:logo}}else if(MAPK.includes(k)){for(const q in v)o[k+"__"+enc(q)]={v:v[q]}}else o["m__"+k]={v}}return o}
+function fromDocs(d){const db={siswa:[]};MAPK.forEach(k=>db[k]={});for(const id in d){const v=d[id].v;if(id.startsWith("siswa__"))db.siswa.push(...v);else if(id.startsWith("m__")){if(id!=="m__logo")db[id.slice(3)]=v}else{const i=id.indexOf("__");if(db[id.slice(0,i)])db[id.slice(0,i)][dec(id.slice(i+2))]=v}}const b=seed();["cfg","users","guru","kelas","mapel"].forEach(k=>{if(db[k]===undefined)db[k]=b[k]});if(d.m__logo)db.cfg.logo=d.m__logo.v;return db}
+const persistOb=()=>{try{localStorage.setItem("er_ob",JSON.stringify(ob))}catch(e){}};
+function push(){const n=toDocs(DB);let any=false;for(const id in n){const j=JSON.stringify(n[id]);if(last[id]!==j){last[id]=j;ob[id]=n[id];store[id]=n[id];any=true}}for(const id in last)if(!(id in n)){delete last[id];ob[id]=null;delete store[id];any=true}if(any){persistOb();status();flush()}}
+async function flush(){if(flushing){again=true;return}flushing=true;do{again=false;const ids=Object.keys(ob);if(!ids.length)break;const snap={};ids.forEach(id=>{snap[id]=JSON.stringify(ob[id]);lw[id]=Date.now()});
+ try{const r=await sb("kv?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(ids.map(id=>({id,v:ob[id],del:ob[id]===null})))});if(!r.ok)throw new Error(r.status);ids.forEach(id=>{if(JSON.stringify(ob[id])===snap[id])delete ob[id]});persistOb();online=true;ids.forEach(id=>lw[id]=Date.now())}catch(e){online=false;setTimeout(flush,8000);break}}while(again);flushing=false;status()}
+async function poll(full){if(!cloudOn()||polling)return false;polling=true;const t0=Date.now();try{const rows=[];let off=0;for(;;){const r=await sb("kv?select=id,v,del,ts&order=ts.asc&limit=1000&offset="+off+(full?"":"&ts=gt."+encodeURIComponent(lastTs)));if(!r.ok)throw new Error(r.status);const a=await r.json();rows.push(...a);if(a.length<1000)break;off+=1000}
+ let ch=false;rows.forEach(x=>{if(x.ts>lastTs)lastTs=x.ts;if((lw[x.id]||0)>t0||ob[x.id]!==undefined)return;if(x.del){if(store[x.id]!==undefined){delete store[x.id];ch=true}}else if(JSON.stringify(store[x.id])!==JSON.stringify(x.v)){store[x.id]=x.v;ch=true}});online=true;status();return ch}catch(e){online=false;status();return false}finally{polling=false}}
+function applyRemote(){DB=fromDocs(store);fix();last={};for(const id in store)last[id]=JSON.stringify(store[id]);try{localStorage.setItem(K,JSON.stringify(DB))}catch(e){}if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||""))needRender=true;else render()}
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(DB))}catch(e){toast("Gagal menyimpan di perangkat")}if(cloudOn()&&ready)push()};
+async function connect(){if(!cloudOn()){ready=true;render();return}
+ let had=false;try{had=!!localStorage.getItem(K)}catch(e){}
+ await poll(true);
+ if(!online){ready=true;toast("Server belum terjangkau; bekerja luring, data dikirim saat tersambung");render();timers();return}
+ const empty=!Object.keys(store).length;
+ if(empty){last={};ready=true;if(had)push()}else{for(const id in ob){if(ob[id]===null)delete store[id];else store[id]=ob[id]}DB=fromDocs(store);fix();last={};for(const id in store)last[id]=JSON.stringify(store[id]);ready=true;try{localStorage.setItem(K,JSON.stringify(DB))}catch(e){}}
+ render();flush();timers()}
+function timers(){setInterval(async()=>{if(await poll())applyRemote();if(Object.keys(ob).length)flush()},6000);document.addEventListener("visibilitychange",async()=>{if(!document.hidden&&await poll())applyRemote()});window.addEventListener("online",()=>{flush();poll().then(c=>c&&applyRemote())});document.addEventListener("focusout",()=>{if(needRender)setTimeout(()=>{if(!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||"")){needRender=false;render()}},150)})}
+const cloudUI=()=>`<details ${cloudOn()?"":"open"} style="margin-top:12px"><summary class="mu">⚙️ Koneksi Server (${cloudOn()?"aktif":"belum diatur"})</summary><p class="mu">Isi sekali per perangkat, lalu data tersimpan di server dan dipakai bersama.</p><input id="cu" placeholder="Project URL (https://xxxx.supabase.co)" value="${esc(CFG.url)}"><input id="ck" placeholder="Anon / publishable key" value="${esc(CFG.key)}" style="margin-top:6px"><input id="cc" type="password" placeholder="Kode akses sekolah" value="${esc(CFG.code)}" style="margin-top:6px"><p><button class="b" onclick="saveCloud()">Simpan &amp; Sambungkan</button></p></details>`;
+function saveCloud(){CFG={url:$("#cu").value.trim(),key:$("#ck").value.trim(),code:$("#cc").value.trim()};try{localStorage.setItem("er_cloud",JSON.stringify(CFG))}catch(e){}location.reload()}
+
 function toast(x){const e=$("#t");e.textContent=x;e.style.display="block";setTimeout(()=>e.style.display="none",2200)}
 const fase=k=>k<3?"A":k<5?"B":"C",adm=()=>me.r==="admin",C=()=>DB.cfg,sem=()=>C().ta+"|"+C().sem;
 const MIN={ipas:3,big:3,kka:5},mapelOf=k=>DB.mapel.filter(m=>k>=(MIN[m.id]||1)),mp=id=>DB.mapel.find(m=>m.id===id)||{n:id,kkm:75};
@@ -93,11 +122,11 @@ function desc(m,k,a){const q=+mp(m).kkm,s=C().sem,t=tps(m,k).t.slice(2*s-2,2*s),
 function doLogin(){const u=DB.users.find(x=>x.u===$("#lu").value.trim()&&x.p===$("#lp").value);if(!u)return toast("Username atau password salah");me=u;sessionStorage.setItem("me",JSON.stringify(u));if(u.r!=="admin")S.v="nil";else S.v="dash";render()}
 function out(){me=null;sessionStorage.removeItem("me");render()}
 const NAV=[["dash","🏠 Dashboard"],["pengguna","👤 Data Pengguna"],["~","Data Referensi"],["sekolah","🏫 Data Sekolah"],["guru","🧑‍🏫 Data Guru"],["siswa","👩‍🎓 Data Siswa"],["kelas","🏷️ Data Kelas"],["mapel","📚 Data Mata Pelajaran"],["~","Pembelajaran & Rapor"],["tp","🎯 TP / CP / KKTP"],["nil","✏️ Input Nilai"],["rap","🖨️ Cetak"],["~","Sistem"],["bak","💾 Backup Data"]];
-function render(){const A=$("#app");
- if(!me){A.innerHTML=`<div id="lg"><div class="card"><h2 style="color:var(--bl)">📘 e-Rapor Sekolah Dasar</h2><p class="mu">Masuk dengan akun Admin atau Guru.</p><p><input id="lu" placeholder="Username" value="admin"></p><p><input id="lp" type="password" placeholder="Password" onkeydown="if(event.key=='Enter')doLogin()"></p><button class="b" onclick="doLogin()">Masuk</button><p class="mu">Awal: admin / admin123 · guru1…guru6, gurupai, gurupjok / guru123. Segera ganti di Data Pengguna.</p></div></div>`;return}
+function render(){const A=$("#app");if(!ready){A.innerHTML=`<div id="lg"><div class="card"><h2>📘 e-Rapor SD</h2><p class="mu">Memuat data dari server…</p></div></div>`;return}
+ if(!me){A.innerHTML=`<div id="lg"><div class="card"><h2 style="color:var(--bl)">📘 e-Rapor Sekolah Dasar</h2><p class="mu">Masuk dengan akun Admin atau Guru.</p><p><input id="lu" placeholder="Username" value="admin"></p><p><input id="lp" type="password" placeholder="Password" onkeydown="if(event.key=='Enter')doLogin()"></p><button class="b" onclick="doLogin()">Masuk</button><p class="mu">Awal: admin / admin123 · guru1…guru6, gurupai, gurupjok / guru123. Segera ganti di Data Pengguna.</p>${cloudUI()}</div></div>`;return}
  const nav=NAV.filter(n=>n[0]==="~"||adm()||!["pengguna","sekolah","bak"].includes(n[0]));
  A.innerHTML=`<div class="wrap"><aside><h1>📘 e-Rapor SD</h1>${nav.map(n=>n[0]==="~"?`<small>${n[1]}</small>`:`<a class="${S.v==n[0]?"on":""} ${["sekolah","guru","siswa","kelas","mapel"].includes(n[0])?"s":""}" onclick="S.v='${n[0]}';render()">${n[1]}</a>`).join("")}</aside>
- <div class="mn"><div class="top"><b>${esc(C().sek)}</b><span class="pill">TA ${esc(C().ta)} · Semester ${C().sem}</span><span>${esc(me.n)}</span><button class="b o" onclick="out()">Keluar</button></div><main>${V[S.v]()}</main></div></div>`}
+ <div class="mn"><div class="top"><b>${esc(C().sek)}</b><span class="pill">TA ${esc(C().ta)} · Semester ${C().sem}</span><span class="mu" id="sync">${syncTxt()}</span><span>${esc(me.n)}</span><button class="b o" onclick="out()">Keluar</button></div><main>${V[S.v]()}</main></div></div>`}
 function cell(key,r,f,can){const v=f[2]?`<select ${can?"":"disabled"} onchange="upd('${key}','${r.id}','${f[0]}',this.value)">${(typeof f[2]==="function"?f[2]():f[2]).map(o=>`<option value="${esc(o[0])}" ${o[0]==r[f[0]]?"selected":""}>${esc(o[1])}</option>`).join("")}</select>`:`<input value="${esc(r[f[0]])}" ${can?"":"disabled"} onchange="upd('${key}','${r.id}','${f[0]}',this.value)">`;return v}
 function grid(key,rows,fields,can,addDef){return`<div class="tw"><table><tr><th>No</th>${fields.map(f=>`<th>${f[1]}</th>`).join("")}<th></th></tr>${rows.map((r,i)=>`<tr><td>${i+1}</td>${fields.map(f=>`<td>${cell(key,r,f,can)}</td>`).join("")}<td>${can&&addDef?`<button class="x" onclick="del('${key}','${r.id}')">Hapus</button>`:""}</td></tr>`).join("")||`<tr><td colspan=9 class="mu">Belum ada data.</td></tr>`}</table></div>${can&&addDef?`<p><button class="b" onclick="add('${key}')">+ Tambah</button></p>`:""}`}
 function upd(key,id,f,v){DB[key].find(x=>x.id==id)[f]=v;save();if(key==="guru"||key==="users")toast("Tersimpan")}
@@ -275,5 +304,5 @@ function setW(f,v){const k=kls(),id=sem()+"|"+k,o=DB.wali[id]=DB.wali[id]||{};o[
 function exp(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(DB)],{type:"application/json"}));a.download="backup-eraport-"+new Date().toISOString().slice(0,10)+".json";a.click()}
 function imp(f){const r=new FileReader();r.onload=()=>{try{DB=JSON.parse(r.result);fix();save();toast("Data dipulihkan");render()}catch(e){toast("File tidak valid")}};r.readAsText(f)}
 function reset(){if(!S.rs){S.rs=1;return toast("Klik sekali lagi untuk menghapus SEMUA data")}S.rs=0;DB=seed();fix();save();out()}
-render();
+render();connect();
 </script></body></html>
